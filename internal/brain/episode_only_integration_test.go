@@ -160,10 +160,9 @@ func TestEpisodeOnlyNamespaceAdvancesPersistedCheckpointIntegration(t *testing.T
 
 	var maxID int64
 	for i := 0; i < 3; i++ {
-		var vec any = pgvector.NewVector([]float32{1, 0, 0})
-		if i == 1 {
-			vec = nil // repeat-failure style episode with no vector
-		}
+		// All episodes need vectors: fetch_episodes stops before any
+		// NULL-embedding episode so backfill can embed it first.
+		vec := pgvector.NewVector([]float32{1, 0, 0})
 		var id int64
 		if err := b.pool.QueryRow(ctx,
 			`INSERT INTO episodes (namespace_id, content, embedding, embedding_model, occurred_at)

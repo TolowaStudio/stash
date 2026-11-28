@@ -271,9 +271,17 @@ func (b *Brain) RecallWithOptions(ctx context.Context, namespaces []string, quer
 	return results, nil
 }
 
+const (
+	defaultRerankCandidateLimit = 50
+	hybridRRFConstant           = 60.0
+	// Highest possible 2-list RRF score is 2/(60+1) ~= 0.0328; scaling by 30
+	// keeps pre-rerank hybrid scores in a familiar [0, 1] range.
+	hybridRRFScoreScale = 30.0
+)
+
 func rerankCandidateCap(limit, configured int) int {
 	if configured <= 0 {
-		configured = 50
+		configured = defaultRerankCandidateLimit
 	}
 	target := limit * 4
 	if target < 24 {
@@ -353,7 +361,7 @@ func mergeHybridCandidates(dense, lexical []RecallResult) []RecallResult {
 	if len(lexical) == 0 {
 		return dense
 	}
-	const rrfK = 60.0
+	const rrfK = hybridRRFConstant
 	sortRecallResults(dense)
 
 	byRef := make(map[memoryRef]int, len(dense)+len(lexical))
@@ -383,12 +391,9 @@ func mergeHybridCandidates(dense, lexical []RecallResult) []RecallResult {
 		merged = append(merged, r)
 	}
 
-	// Normalize fused score into Score while preserving SemanticScore.
-	// Highest possible 2-list RRF score is 2/(60+1) ~= 0.0328; scale by 30 so
-	// hybrid pre-rerank scores remain in a familiar [0, 1] range.
 	for i := range merged {
 		ref := memoryRef{Type: merged[i].Type, ID: merged[i].ID}
-		merged[i].Score = float32(rrfScore[ref] * 30.0)
+		merged[i].Score = float32(rrfScore[ref] * hybridRRFScoreScale)
 	}
 	return merged
 }

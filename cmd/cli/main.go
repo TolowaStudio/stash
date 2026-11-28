@@ -161,13 +161,6 @@ func main() {
 			shadowCommand(),
 			evalCommand(),
 			{
-				Name:  "admin",
-				Usage: "Administrative maintenance",
-				Commands: []*cli.Command{
-					adminExpireFactsCommand(),
-				},
-			},
-			{
 				Name:  "consolidate",
 				Usage: "Consolidate memories",
 				Commands: []*cli.Command{

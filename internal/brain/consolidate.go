@@ -254,14 +254,26 @@ func (b *Brain) advanceEpisodeCheckpointWithoutConsolidation(ctx context.Context
 
 	var maxID int64
 	for rows.Next() {
-		var e models.Episode
-		if err := rows.Scan(&e.ID, &e.NamespaceID, &e.Content, &e.Embedding, &e.EmbeddingModel, &e.OccurredAt, &e.CreatedAt); err != nil {
+		// Only the id is needed to advance the cursor. embedding/embedding_model
+		// can be NULL (repeat-failure episodes), so scan through pointers: a
+		// value-typed pgvector destination makes NULL a scan error, which would
+		// leave the checkpoint stuck and re-fetch the same batch every cycle.
+		var (
+			id             int64
+			namespaceID    int64
+			content        string
+			embedding      *pgvector.Vector
+			embeddingModel *string
+			occurredAt     time.Time
+			createdAt      time.Time
+		)
+		if err := rows.Scan(&id, &namespaceID, &content, &embedding, &embeddingModel, &occurredAt, &createdAt); err != nil {
 			errs = append(errs, fmt.Sprintf("scan episode: %v", err))
 			continue
 		}
 		read++
-		if e.ID > maxID {
-			maxID = e.ID
+		if id > maxID {
+			maxID = id
 		}
 	}
 	if err := rows.Err(); err != nil {

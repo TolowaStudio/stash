@@ -40,8 +40,8 @@ func (b *Brain) ExpireFacts(ctx context.Context, namespaceSlug, contentSubstring
 		WHERE namespace_id = $1 AND deleted_at IS NULL AND valid_until IS NULL`
 	countArgs := []any{nsID}
 	if contentSubstring != "" {
-		countSQL += ` AND content ILIKE '%' || $2 || '%'`
-		countArgs = append(countArgs, contentSubstring)
+		countSQL += ` AND content ILIKE '%' || $2 || '%' ESCAPE '\'`
+		countArgs = append(countArgs, escapeLikePattern(contentSubstring))
 	}
 	if err := b.pool.QueryRow(ctx, countSQL, countArgs...).Scan(&matched); err != nil {
 		return result, fmt.Errorf("count facts: %w", err)
@@ -56,8 +56,8 @@ func (b *Brain) ExpireFacts(ctx context.Context, namespaceSlug, contentSubstring
 		WHERE namespace_id = $1 AND deleted_at IS NULL AND valid_until IS NULL`
 	updateArgs := []any{nsID}
 	if contentSubstring != "" {
-		updateSQL += ` AND content ILIKE '%' || $2 || '%'`
-		updateArgs = append(updateArgs, contentSubstring)
+		updateSQL += ` AND content ILIKE '%' || $2 || '%' ESCAPE '\'`
+		updateArgs = append(updateArgs, escapeLikePattern(contentSubstring))
 	}
 	tag, err := b.pool.Exec(ctx, updateSQL, updateArgs...)
 	if err != nil {

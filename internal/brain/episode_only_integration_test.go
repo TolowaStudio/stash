@@ -129,6 +129,21 @@ func TestExpireFactsIntegration(t *testing.T) {
 	if validUntil(target) == nil {
 		t.Fatal("matching active fact was not expired")
 	}
+	if len(applied.ExpiredIDs) != 1 || applied.ExpiredIDs[0] != target {
+		t.Fatalf("ExpiredIDs = %v, want [%d]", applied.ExpiredIDs, target)
+	}
+	if _, err := b.pool.Exec(ctx, `UPDATE facts SET valid_until = NULL WHERE id = ANY($1)`, applied.ExpiredIDs); err != nil {
+		t.Fatal(err)
+	}
+	if validUntil(target) != nil {
+		t.Fatal("undo did not restore target")
+	}
+	if got := validUntil(alreadyExpired); got == nil || !got.Equal(past) {
+		t.Fatalf("undo touched alreadyExpired: %v", got)
+	}
+	if _, err := b.ExpireFacts(ctx, slug, "50%", false); err != nil {
+		t.Fatal(err)
+	}
 	for name, id := range map[string]int64{"non-match": nonMatch, "soft-deleted": softDeleted, "other namespace": otherNS, "wildcard bait": wildcardBait} {
 		if validUntil(id) != nil {
 			t.Fatalf("%s fact %d was expired but must not be", name, id)

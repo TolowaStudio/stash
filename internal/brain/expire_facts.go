@@ -12,6 +12,8 @@ type ExpireFactsResult struct {
 	Matched   int    `json:"matched"`
 	Expired   int    `json:"expired"`
 	DryRun    bool   `json:"dry_run"`
+	// ExpiredIDs lists affected fact ids so the expiry can be undone.
+	ExpiredIDs []int64 `json:"expired_ids,omitempty"`
 }
 
 // ExpireFacts sets valid_until to now() on active facts in namespace, optionally filtered by content substring.
@@ -59,10 +61,22 @@ func (b *Brain) ExpireFacts(ctx context.Context, namespaceSlug, contentSubstring
 		updateSQL += ` AND content ILIKE '%' || $2 || '%' ESCAPE '\'`
 		updateArgs = append(updateArgs, escapeLikePattern(contentSubstring))
 	}
-	tag, err := b.pool.Exec(ctx, updateSQL, updateArgs...)
+	updateSQL += ` RETURNING id`
+	rows, err := b.pool.Query(ctx, updateSQL, updateArgs...)
 	if err != nil {
 		return result, fmt.Errorf("expire facts: %w", err)
 	}
-	result.Expired = int(tag.RowsAffected())
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return result, fmt.Errorf("expire facts: scan id: %w", err)
+		}
+		result.ExpiredIDs = append(result.ExpiredIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return result, fmt.Errorf("expire facts: %w", err)
+	}
+	result.Expired = len(result.ExpiredIDs)
 	return result, nil
 }

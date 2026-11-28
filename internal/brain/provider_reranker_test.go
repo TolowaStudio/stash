@@ -93,3 +93,13 @@ func TestDeepInfraRerankerCircuitBreakerOpensAndRecovers(t *testing.T) {
 		t.Fatalf("unexpected scores after recovery: %#v", scores)
 	}
 }
+
+func TestDeepInfraRerankerSetsBoundedTimeout(t *testing.T) {
+	raw, err := NewDeepInfraReranker("http://example.invalid", "test-key", "model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := raw.(*deepInfraReranker).client.Timeout; got != 2500*time.Millisecond {
+		t.Fatalf("client.Timeout = %v, want 2.5s", got)
+	}
+}

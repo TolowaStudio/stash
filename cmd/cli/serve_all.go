@@ -14,6 +14,9 @@ import (
 )
 
 func serveAllCmd(ctx context.Context, cmd *cli.Command) error {
+	// Route routine service logs (e.g. Consolidation completed) to stdout so
+	// log aggregators like Railway do not classify every info line as @level:error.
+	log.SetOutput(os.Stdout)
 	bc := getBootstrap(cmd)
 
 	httpHost := cmd.String("http-host")

@@ -203,9 +203,7 @@ func (b *Brain) RecallWithOptions(ctx context.Context, namespaces []string, quer
 	// Best-effort: never fails semantic recall if FTS errors.
 	lexResults, lexErr := b.recallLexicalCandidates(ctx, nsIDs, query, candidateLimit)
 	if lexErr != nil {
-		// Best-effort, but never silent: FTS degradation must be observable.
-		observability.RecordRecallLearningError("hybrid_lexical")
-		log.Printf("recall: hybrid lexical augmentation failed, continuing semantic-only: %v", lexErr)
+		reportHybridLexicalError(lexErr)
 	} else if len(lexResults) > 0 {
 		results = mergeHybridCandidates(results, lexResults)
 	}
@@ -279,6 +277,12 @@ const (
 	hybridRRFScoreScale = 30.0
 )
 
+// reportHybridLexicalError makes best-effort FTS degradation observable.
+func reportHybridLexicalError(err error) {
+	observability.RecordRecallLearningError("hybrid_lexical")
+	log.Printf("recall: hybrid lexical augmentation failed, continuing semantic-only: %v", err)
+}
+
 func rerankCandidateCap(limit, configured int) int {
 	if configured <= 0 {
 		configured = defaultRerankCandidateLimit
@@ -289,9 +293,6 @@ func rerankCandidateCap(limit, configured int) int {
 	}
 	if target > configured {
 		target = configured
-	}
-	if target < limit {
-		target = limit
 	}
 	return target
 }

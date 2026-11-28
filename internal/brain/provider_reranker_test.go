@@ -103,3 +103,35 @@ func TestDeepInfraRerankerSetsBoundedTimeout(t *testing.T) {
 		t.Fatalf("client.Timeout = %v, want 2.5s", got)
 	}
 }
+
+func TestDeepInfraRerankerCircuitBreakerCooldownsByStatus(t *testing.T) {
+	cases := []struct {
+		status int
+		want   time.Duration
+	}{
+		{http.StatusTooManyRequests, defaultRerankRateLimitCooldown},
+		{http.StatusPaymentRequired, defaultRerankPaymentCooldown},
+		{http.StatusInternalServerError, defaultRerankServerErrCooldown},
+	}
+	for _, tc := range cases {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+		}))
+		raw, err := NewDeepInfraReranker(server.URL, "test-key", "model")
+		if err != nil {
+			server.Close()
+			t.Fatal(err)
+		}
+		rr := raw.(*deepInfraReranker)
+		now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+		rr.now = func() time.Time { return now }
+		if _, err := rr.Rerank(context.Background(), "q", []string{"a"}); err == nil {
+			server.Close()
+			t.Fatalf("status %d: expected error", tc.status)
+		}
+		server.Close()
+		if got := rr.circuitUntil.Sub(now); got != tc.want {
+			t.Fatalf("status %d: cooldown = %v, want %v", tc.status, got, tc.want)
+		}
+	}
+}

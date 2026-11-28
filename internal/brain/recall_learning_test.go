@@ -1,8 +1,14 @@
 package brain
 
 import (
+	"bytes"
+	"errors"
+	"log"
 	"math"
+	"strings"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func TestRerankResultsBoundsAndTruthSeparation(t *testing.T) {
@@ -97,6 +103,9 @@ func TestRerankCandidateCapBoundsFanout(t *testing.T) {
 	if got := rerankCandidateCap(10, 50); got != 40 {
 		t.Fatalf("limit=10 cap = %d, want 40", got)
 	}
+	if got := rerankCandidateCap(100, 50); got != 50 {
+		t.Fatalf("limit=100 cap = %d, want 50", got)
+	}
 	if got := rerankCandidateCap(20, 50); got != 50 {
 		t.Fatalf("limit=20 cap = %d, want 50", got)
 	}
@@ -128,5 +137,43 @@ func TestMergeHybridCandidatesDeduplicatesAndPreservesLexicalExactHits(t *testin
 	}
 	if !found99 {
 		t.Fatal("expected lexical-only exact hit ID 99 to be preserved in merged pool")
+	}
+}
+
+func hybridLexicalErrorCount(t *testing.T) float64 {
+	t.Helper()
+	mfs, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() != "stash_recall_learning_errors_total" {
+			continue
+		}
+		for _, m := range mf.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if l.GetName() == "stage" && l.GetValue() == "hybrid_lexical" {
+					return m.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func TestReportHybridLexicalErrorLogsAndCounts(t *testing.T) {
+	var buf bytes.Buffer
+	prevOut, prevFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	defer func() { log.SetOutput(prevOut); log.SetFlags(prevFlags) }()
+
+	before := hybridLexicalErrorCount(t)
+	reportHybridLexicalError(errors.New("fts boom"))
+	if got := hybridLexicalErrorCount(t) - before; got != 1 {
+		t.Fatalf("hybrid_lexical counter delta = %v, want 1", got)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "hybrid lexical augmentation failed") || !strings.Contains(out, "fts boom") {
+		t.Fatalf("log output missing expected text: %q", out)
 	}
 }

@@ -74,6 +74,19 @@ func TestRerankResultsPreservesProviderRerankBaseScore(t *testing.T) {
 	}
 }
 
+// A provider score of exactly 0 is a valid cross-encoder output; the utility
+// delta must apply to it, not silently fall back to the semantic score.
+func TestRerankResultsZeroProviderScoreIsNotTreatedAsMissing(t *testing.T) {
+	results := []RecallResult{
+		{ID: 1, Type: "fact", SemanticScore: 0.80, ProviderRerankScore: 0, Score: 0},
+	}
+	utilities := map[memoryRef]float32{{Type: "fact", ID: 1}: -1.0}
+	rerankResults(results, utilities, 0.08, 0.10)
+	if math.Abs(float64(results[0].Score-(-0.08))) > 1e-5 {
+		t.Fatalf("expected 0 + (-0.08) = -0.08 on the provider base, got %f", results[0].Score)
+	}
+}
+
 func TestRerankCandidateCapBoundsFanout(t *testing.T) {
 	if got := rerankCandidateCap(1, 50); got != 24 {
 		t.Fatalf("limit=1 cap = %d, want 24", got)

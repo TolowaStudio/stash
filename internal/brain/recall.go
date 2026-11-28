@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"log"
 	"math"
 	"sort"
 	"strings"
@@ -200,7 +201,12 @@ func (b *Brain) RecallWithOptions(ctx context.Context, namespaces []string, quer
 	// Hybrid lexical augmentation: merge full-text matches (e.g. exact ticket IDs
 	// like TOL-3942, env vars, hostnames) into the candidate pool before reranking.
 	// Best-effort: never fails semantic recall if FTS errors.
-	if lexResults, lexErr := b.recallLexicalCandidates(ctx, nsIDs, query, candidateLimit); lexErr == nil && len(lexResults) > 0 {
+	lexResults, lexErr := b.recallLexicalCandidates(ctx, nsIDs, query, candidateLimit)
+	if lexErr != nil {
+		// Best-effort, but never silent: FTS degradation must be observable.
+		observability.RecordRecallLearningError("hybrid_lexical")
+		log.Printf("recall: hybrid lexical augmentation failed, continuing semantic-only: %v", lexErr)
+	} else if len(lexResults) > 0 {
 		results = mergeHybridCandidates(results, lexResults)
 	}
 
@@ -489,14 +495,13 @@ func rerankResults(results []RecallResult, utilities map[memoryRef]float32, weig
 		utility = clamp(utility, -1, 1)
 		delta := clamp(utility*weight, -maxDelta, maxDelta)
 		results[i].UtilityScore = float32(utility)
-		// Apply the bounded delta on top of the active base score (ProviderRerankScore
-		// when provider reranking ran, or SemanticScore otherwise). Do not clamp back
-		// to cosine's [-1,1] range so learning stays expressive.
-		base := float64(results[i].Score)
-		if base == 0 && results[i].SemanticScore != 0 {
-			base = float64(results[i].SemanticScore)
-		}
-		results[i].Score = float32(base + delta)
+		// Score is always the active ranking score at this point: the provider
+		// rerank score when reranking ran, the RRF-fused score after hybrid merge,
+		// or the semantic score otherwise. Every caller sets it explicitly, so it is
+		// used as the base unconditionally — no sentinel inference, because a
+		// provider score of exactly 0 is a valid cross-encoder output. Do not clamp
+		// back to cosine's [-1,1] range so learning stays expressive.
+		results[i].Score = float32(float64(results[i].Score) + delta)
 	}
 }
 

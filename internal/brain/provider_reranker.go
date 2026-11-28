@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	defaultRerankTimeout            = 2500 * time.Millisecond
-	defaultRerankRateLimitCooldown  = 1 * time.Minute
-	defaultRerankPaymentCooldown    = 1 * time.Hour
-	defaultRerankServerErrCooldown  = 30 * time.Second
+	defaultRerankTimeout           = 2500 * time.Millisecond
+	defaultRerankRateLimitCooldown = 1 * time.Minute
+	defaultRerankPaymentCooldown   = 1 * time.Hour
+	defaultRerankServerErrCooldown = 30 * time.Second
 )
 
 // ProviderReranker is deliberately small so recall stays available when an

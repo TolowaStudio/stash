@@ -139,7 +139,7 @@ func TestApplyDedupeManifestApplyPreservesCountsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO relationships (namespace_id, source_entity, relation, target_entity, weight) VALUES ($1, 'a', 'uses', 'b', 1.0)`,
+		`INSERT INTO relationships (namespace_id, from_entity, relation_type, to_entity, confidence) VALUES ($1, 'a', 'uses', 'b', 0.9)`,
 		srcID,
 	); err != nil {
 		t.Fatal(err)

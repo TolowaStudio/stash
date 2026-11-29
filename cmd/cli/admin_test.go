@@ -3,7 +3,59 @@ package main
 import (
 	"context"
 	"testing"
+
+	"github.com/urfave/cli/v3"
 )
+
+func TestAdminPurgeHealthProbesFlags(t *testing.T) {
+	c := adminPurgeHealthProbesCommand()
+	have := map[string]bool{}
+	for _, f := range c.Flags {
+		for _, n := range f.Names() {
+			have[n] = true
+		}
+	}
+	for _, n := range []string{"namespace", "backup", "dry-run", "apply"} {
+		if !have[n] {
+			t.Errorf("flag --%s not registered", n)
+		}
+	}
+	for _, f := range c.Flags {
+		if sf, ok := f.(*cli.StringFlag); ok && sf.Name == "namespace" && sf.Value != "/system/healthcheck" {
+			t.Errorf("namespace default = %q, want /system/healthcheck", sf.Value)
+		}
+	}
+}
+
+func TestAdminPurgeHealthProbesRequiresBackupWhenApplying(t *testing.T) {
+	c := adminPurgeHealthProbesCommand()
+	err := c.Run(context.Background(), []string{"purge-health-probes", "--apply"})
+	if err == nil {
+		t.Fatal("expected error when --apply is set without --backup")
+	}
+}
+
+func TestAdminPurgeHealthProbesDryRunDefaultsTrue(t *testing.T) {
+	c := adminPurgeHealthProbesCommand()
+	var gotDryRun bool
+	c.Action = func(_ context.Context, cmd *cli.Command) error {
+		gotDryRun = resolveDryRun(cmd.Bool("dry-run"), cmd.Bool("apply"))
+		return nil
+	}
+	if err := c.Run(context.Background(), []string{"purge-health-probes"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !gotDryRun {
+		t.Fatal("expected dry-run to default to true when no flags are passed")
+	}
+
+	if err := c.Run(context.Background(), []string{"purge-health-probes", "--apply"}); err != nil {
+		t.Fatalf("unexpected error with --apply: %v", err)
+	}
+	if gotDryRun {
+		t.Fatal("expected --apply to override --dry-run default")
+	}
+}
 
 func TestAdminExpireFactsFlags(t *testing.T) {
 	c := adminExpireFactsCommand()

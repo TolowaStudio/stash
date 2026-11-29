@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -271,6 +272,118 @@ func TestForgetByAboutSoftDeletesMatchingFact(t *testing.T) {
 	if deletedAt == nil {
 		t.Fatal("expected fact to be soft-deleted")
 	}
+}
+
+func TestForgetByAboutExactLookupErrorStopsBeforeSemanticSearch(t *testing.T) {
+	t.Run("non-not-found error aborts without calling semantic fallback", func(t *testing.T) {
+		dbErr := errors.New("connection reset")
+		embedCalled := false
+		bestCalled := false
+		_, err := forgetByAboutWith(context.Background(), []string{"/system/healthcheck"}, "canary", forgetAboutDeps{
+			resolveNS: func(context.Context, []string) ([]int64, error) { return []int64{1}, nil },
+			findExact: func(context.Context, []int64, string) (int64, error) { return 0, dbErr },
+			forgetEpByID: func(context.Context, int64) (ForgetResult, error) {
+				t.Fatal("forgetEpByID should not be called")
+				return ForgetResult{}, nil
+			},
+			embed: func(context.Context, string) ([]float32, error) {
+				embedCalled = true
+				return nil, nil
+			},
+			findBestEp: func(context.Context, []int64, pgvector.Vector) (int64, float32, error) {
+				bestCalled = true
+				return 0, 0, nil
+			},
+			findBestFact: func(context.Context, []int64, pgvector.Vector) (int64, float32, error) {
+				bestCalled = true
+				return 0, 0, nil
+			},
+			forgetFactID: func(context.Context, int64) (ForgetResult, error) { return ForgetResult{}, nil },
+		})
+		if !errors.Is(err, dbErr) {
+			t.Fatalf("err = %v, want %v", err, dbErr)
+		}
+		if embedCalled || bestCalled {
+			t.Fatalf("semantic search must not run when exact lookup fails (embed=%v best=%v)", embedCalled, bestCalled)
+		}
+	})
+
+	t.Run("ErrEpisodeNotFound falls through to semantic search", func(t *testing.T) {
+		embedCalled := false
+		res, err := forgetByAboutWith(context.Background(), []string{"/system/healthcheck"}, "canary", forgetAboutDeps{
+			resolveNS: func(context.Context, []string) ([]int64, error) { return []int64{1}, nil },
+			findExact: func(context.Context, []int64, string) (int64, error) { return 0, ErrEpisodeNotFound },
+			forgetEpByID: func(context.Context, int64) (ForgetResult, error) {
+				return ForgetResult{}, ErrEpisodeNotFound
+			},
+			embed: func(context.Context, string) ([]float32, error) {
+				embedCalled = true
+				return []float32{1, 0, 0}, nil
+			},
+			findBestEp: func(context.Context, []int64, pgvector.Vector) (int64, float32, error) {
+				return 0, 0, ErrEpisodeNotFound
+			},
+			findBestFact: func(context.Context, []int64, pgvector.Vector) (int64, float32, error) {
+				return 99, 0.9, nil
+			},
+			forgetFactID: func(_ context.Context, id int64) (ForgetResult, error) {
+				if id != 99 {
+					t.Fatalf("unexpected fact id %d", id)
+				}
+				return ForgetResult{FactsAffected: 1, RowsAffected: 1}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !embedCalled || res.FactsAffected != 1 {
+			t.Fatalf("expected semantic fallback to forget fact, embed=%v res=%+v", embedCalled, res)
+		}
+	})
+
+	t.Run("exact match skips semantic search", func(t *testing.T) {
+		res, err := forgetByAboutWith(context.Background(), []string{"/system/healthcheck"}, "canary", forgetAboutDeps{
+			resolveNS: func(context.Context, []string) ([]int64, error) { return []int64{1}, nil },
+			findExact: func(context.Context, []int64, string) (int64, error) { return 42, nil },
+			forgetEpByID: func(_ context.Context, id int64) (ForgetResult, error) {
+				if id != 42 {
+					t.Fatalf("unexpected id %d", id)
+				}
+				return ForgetResult{EpisodesAffected: 1, RowsAffected: 1}, nil
+			},
+			embed: func(context.Context, string) ([]float32, error) {
+				t.Fatal("embed must not be called on exact match")
+				return nil, nil
+			},
+			findBestEp:   func(context.Context, []int64, pgvector.Vector) (int64, float32, error) { return 0, 0, nil },
+			findBestFact: func(context.Context, []int64, pgvector.Vector) (int64, float32, error) { return 0, 0, nil },
+			forgetFactID: func(context.Context, int64) (ForgetResult, error) { return ForgetResult{}, nil },
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.EpisodesAffected != 1 {
+			t.Fatalf("res = %+v", res)
+		}
+	})
+
+	t.Run("exact match already gone does not fall through to semantic search", func(t *testing.T) {
+		res, err := forgetByAboutWith(context.Background(), []string{"/system/healthcheck"}, "canary", forgetAboutDeps{
+			resolveNS:    func(context.Context, []string) ([]int64, error) { return []int64{1}, nil },
+			findExact:    func(context.Context, []int64, string) (int64, error) { return 42, nil },
+			forgetEpByID: func(context.Context, int64) (ForgetResult, error) { return ForgetResult{}, nil },
+			embed: func(context.Context, string) ([]float32, error) {
+				t.Fatal("embed must not be called after an exact match, even with 0 rows affected")
+				return nil, nil
+			},
+			findBestEp:   func(context.Context, []int64, pgvector.Vector) (int64, float32, error) { return 0, 0, nil },
+			findBestFact: func(context.Context, []int64, pgvector.Vector) (int64, float32, error) { return 0, 0, nil },
+			forgetFactID: func(context.Context, int64) (ForgetResult, error) { return ForgetResult{}, nil },
+		})
+		if err != nil || res.RowsAffected != 0 {
+			t.Fatalf("res=%+v err=%v", res, err)
+		}
+	})
 }
 
 type stubReasoner struct{}

@@ -106,6 +106,7 @@ func DefaultConfig() Config {
 		ProviderRerankCandidateLimit:   50,
 		MaxRecordAttempts:              DefaultMaxRecordAttempts,
 		CycleReasonerCallCeiling:       DefaultCycleReasonerCallCeiling,
+		EpisodeOnlyNamespacePrefixes:   ParseEpisodeOnlyNamespacePrefixes(""),
 	}
 }
 

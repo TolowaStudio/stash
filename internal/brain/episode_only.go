@@ -13,7 +13,7 @@ func ParseEpisodeOnlyNamespacePrefixes(csv string) []string {
 	parts := strings.Split(csv, ",")
 	var out []string
 	for _, p := range parts {
-		p = strings.TrimSpace(p)
+		p = normalizeEpisodeOnlyPrefix(p)
 		if p == "" {
 			continue
 		}
@@ -22,11 +22,23 @@ func ParseEpisodeOnlyNamespacePrefixes(csv string) []string {
 	return out
 }
 
+func normalizeEpisodeOnlyPrefix(p string) string {
+	p = strings.TrimSpace(p)
+	if p != "/" {
+		p = strings.TrimRight(p, "/")
+	}
+	return p
+}
+
 // NamespaceIsEpisodeOnly reports whether consolidation must not promote episodes to facts.
 // Prefixes match the namespace slug itself and any descendant path (prefix + "/...").
 func (c Config) NamespaceIsEpisodeOnly(namespaceSlug string) bool {
-	for _, prefix := range c.EpisodeOnlyNamespacePrefixes {
-		if namespaceSlug == prefix || strings.HasPrefix(namespaceSlug, prefix+"/") {
+	for _, rawPrefix := range c.EpisodeOnlyNamespacePrefixes {
+		prefix := normalizeEpisodeOnlyPrefix(rawPrefix)
+		if prefix == "" {
+			continue
+		}
+		if prefix == "/" || namespaceSlug == prefix || strings.HasPrefix(namespaceSlug, prefix+"/") {
 			return true
 		}
 	}

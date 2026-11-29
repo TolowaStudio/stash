@@ -127,22 +127,14 @@ func (b *Brain) ConsolidateByID(ctx context.Context, nsID int64) (ConsolidationR
 	}
 
 	// Stage 1: Episodes -> Facts (+ Stage 4: Contradiction detection)
-	if ctx.Err() == nil {
-		if !b.config.RunEpisodesToFactsConsolidation(namespaceSlug) {
-			episodesRead, errs := b.advanceEpisodeCheckpointWithoutConsolidation(ctx, nsID, cp)
-			result.EpisodesRead = episodesRead
-			result.Errors = append(result.Errors, errs...)
-		} else if reasonerReady() {
-			factsCreated, factsDeduped, episodesRead, llmCalls, contFound, contAuto, errs := bc.consolidateEpisodesToFacts(ctx, nsID, cp)
-			result.FactsCreated = factsCreated
-			result.FactsDeduplicated = factsDeduped
-			result.EpisodesRead = episodesRead
-			result.LLMCalls += llmCalls
-			result.ContradictionsFound = contFound
-			result.ContradictionsAutoResolved = contAuto
-			result.Errors = append(result.Errors, errs...)
-		}
-	}
+	s1 := b.runStage1EpisodesToFacts(ctx, nsID, namespaceSlug, cp, reasonerReady, b.advanceEpisodeCheckpointWithoutConsolidation, bc.consolidateEpisodesToFacts)
+	result.EpisodesRead = s1.episodesRead
+	result.FactsCreated = s1.factsCreated
+	result.FactsDeduplicated = s1.factsDeduplicated
+	result.LLMCalls += s1.llmCalls
+	result.ContradictionsFound = s1.contradictionsFound
+	result.ContradictionsAutoResolved = s1.contradictionsAutoResolved
+	result.Errors = append(result.Errors, s1.errs...)
 
 	// Stage 2: Facts -> Relationships
 	if ctx.Err() == nil && reasonerReady() {
@@ -241,6 +233,47 @@ func (b *Brain) ConsolidateByID(ctx context.Context, nsID int64) (ConsolidationR
 // not stop before NULL-embedding episodes because episode-only namespaces never cluster or
 // backfill embeddings for consolidation — stalling on NULL embeddings would re-read the batch
 // every cycle.
+type stage1Result struct {
+	episodesRead               int
+	factsCreated               int
+	factsDeduplicated          int
+	llmCalls                   int
+	contradictionsFound        int
+	contradictionsAutoResolved int
+	errs                       []string
+}
+
+func (b *Brain) runStage1EpisodesToFacts(
+	ctx context.Context,
+	nsID int64,
+	namespaceSlug string,
+	cp *models.ConsolidationProgress,
+	reasonerReady func() bool,
+	advanceOnly func(context.Context, int64, *models.ConsolidationProgress) (int, []string),
+	consolidate func(context.Context, int64, *models.ConsolidationProgress) (int, int, int, int, int, int, []string),
+) stage1Result {
+	if ctx.Err() != nil {
+		return stage1Result{}
+	}
+	if !b.config.RunEpisodesToFactsConsolidation(namespaceSlug) {
+		episodesRead, errs := advanceOnly(ctx, nsID, cp)
+		return stage1Result{episodesRead: episodesRead, errs: errs}
+	}
+	if !reasonerReady() {
+		return stage1Result{}
+	}
+	factsCreated, factsDeduped, episodesRead, llmCalls, contFound, contAuto, errs := consolidate(ctx, nsID, cp)
+	return stage1Result{
+		episodesRead:               episodesRead,
+		factsCreated:               factsCreated,
+		factsDeduplicated:          factsDeduped,
+		llmCalls:                   llmCalls,
+		contradictionsFound:        contFound,
+		contradictionsAutoResolved: contAuto,
+		errs:                       errs,
+	}
+}
+
 func (b *Brain) advanceEpisodeCheckpointWithoutConsolidation(ctx context.Context, nsID int64, cp *models.ConsolidationProgress) (read int, errs []string) {
 	rows, err := b.pool.Query(ctx,
 		`SELECT id FROM episodes

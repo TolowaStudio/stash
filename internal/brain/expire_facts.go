@@ -70,13 +70,14 @@ func (b *Brain) ExpireFacts(ctx context.Context, namespaceSlug, contentSubstring
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
+			result.Expired = len(result.ExpiredIDs)
 			return result, fmt.Errorf("expire facts: scan id: %w", err)
 		}
 		result.ExpiredIDs = append(result.ExpiredIDs, id)
 	}
+	result.Expired = len(result.ExpiredIDs)
 	if err := rows.Err(); err != nil {
 		return result, fmt.Errorf("expire facts: %w", err)
 	}
-	result.Expired = len(result.ExpiredIDs)
 	return result, nil
 }

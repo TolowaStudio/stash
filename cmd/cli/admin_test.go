@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/urfave/cli/v3"
@@ -32,6 +33,9 @@ func TestAdminPurgeHealthProbesRequiresBackupWhenApplying(t *testing.T) {
 	err := c.Run(context.Background(), []string{"purge-health-probes", "--apply"})
 	if err == nil {
 		t.Fatal("expected error when --apply is set without --backup")
+	}
+	if !strings.Contains(err.Error(), "backup") {
+		t.Fatalf("expected backup validation error, got: %v", err)
 	}
 }
 

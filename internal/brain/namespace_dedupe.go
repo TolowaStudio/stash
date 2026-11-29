@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 )
@@ -50,12 +51,12 @@ func (b *Brain) CountMemoryRows(ctx context.Context) (MemoryRowCounts, error) {
 // ApplyDedupeManifest performs manifest merges and description updates atomically
 // per step. When dryRun is true, no database writes occur.
 type DedupeReport struct {
-	DryRun           bool               `json:"dry_run"`
-	Before           MemoryRowCounts    `json:"before"`
-	After            MemoryRowCounts    `json:"after"`
-	Merges           []*MergeResult     `json:"merges,omitempty"`
-	SkippedMerges    []string           `json:"skipped_merges,omitempty"`
-	DescriptionEdits []string           `json:"description_edits,omitempty"`
+	DryRun           bool            `json:"dry_run"`
+	Before           MemoryRowCounts `json:"before"`
+	After            MemoryRowCounts `json:"after"`
+	Merges           []*MergeResult  `json:"merges,omitempty"`
+	SkippedMerges    []string        `json:"skipped_merges,omitempty"`
+	DescriptionEdits []string        `json:"description_edits,omitempty"`
 }
 
 func LoadDedupeManifest(path string) (*DedupeManifest, error) {
@@ -92,6 +93,9 @@ func (b *Brain) ApplyDedupeManifest(ctx context.Context, m *DedupeManifest, dryR
 	for _, slug := range m.ScrubDescriptions {
 		ns, err := b.GetNamespace(ctx, slug)
 		if err != nil {
+			if errors.Is(err, ErrNamespaceNotFound) {
+				continue
+			}
 			return report, err
 		}
 		scrubbed := ScrubStaleHostingNotes(ns.Description)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/alash3al/stash/internal/bootstrap"
 	"github.com/alash3al/stash/internal/brain"
+	"github.com/alash3al/stash/internal/models"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/urfave/cli/v3"
@@ -44,7 +45,19 @@ func render(name string) string {
 	return buf.String()
 }
 
+type mcpContextReader interface {
+	GetContext(ctx context.Context, namespaceSlug string) (*models.Context, error)
+}
+
 func newMCPServer(bc *bootstrap.Context) *server.MCPServer {
+	var ctxReader mcpContextReader
+	if bc != nil {
+		ctxReader = bc.Brain
+	}
+	return newMCPServerWithContextReader(bc, ctxReader)
+}
+
+func newMCPServerWithContextReader(bc *bootstrap.Context, ctxReader mcpContextReader) *server.MCPServer {
 	mcpServer := server.NewMCPServer("stash", version,
 		server.WithToolCapabilities(true),
 		server.WithDescription(render("server_description")),
@@ -251,7 +264,7 @@ func newMCPServer(bc *bootstrap.Context) *server.MCPServer {
 			return nil, fmt.Errorf("namespace is required for context tools")
 		}
 		includeExpired := request.GetBool("include_expired", false)
-		c, err := bc.Brain.GetContext(ctx, namespace)
+		c, err := ctxReader.GetContext(ctx, namespace)
 		if err != nil {
 			return nil, err
 		}

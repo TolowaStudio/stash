@@ -351,6 +351,61 @@ func newMCPServerWithContextReader(bc *bootstrap.Context, ctxReader mcpContextRe
 		}}}, nil
 	})
 
+	mcpServer.AddTool(mcp.NewTool("edit_namespace",
+		mcp.WithDescription(render("edit_namespace_description")),
+		mcp.WithString("slug", mcp.Description(render("edit_namespace_slug")), mcp.Required()),
+		mcp.WithString("name", mcp.Description(render("edit_namespace_name"))),
+		mcp.WithString("description", mcp.Description(render("edit_namespace_description_param"))),
+	), func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		slug := request.GetString("slug", "")
+		var name, desc *string
+		if request.GetString("name", "") != "" {
+			v := request.GetString("name", "")
+			name = &v
+		}
+		if request.GetString("description", "") != "" {
+			v := request.GetString("description", "")
+			desc = &v
+		}
+		if name == nil && desc == nil {
+			return nil, fmt.Errorf("nothing to change: pass name and/or description")
+		}
+		if err := bc.Brain.UpdateNamespaceDescription(ctx, slug, name, desc); err != nil {
+			return nil, err
+		}
+		b, _ := json.Marshal(map[string]any{"updated": slug})
+		return &mcp.CallToolResult{Content: []mcp.Content{mcp.TextContent{Type: "text", Text: string(b)}}}, nil
+	})
+
+	mcpServer.AddTool(mcp.NewTool("rename_namespace",
+		mcp.WithDescription(render("rename_namespace_description")),
+		mcp.WithString("old_slug", mcp.Description(render("rename_namespace_old")), mcp.Required()),
+		mcp.WithString("new_slug", mcp.Description(render("rename_namespace_new")), mcp.Required()),
+	), func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		old := request.GetString("old_slug", "")
+		newSlug := request.GetString("new_slug", "")
+		if err := bc.Brain.RenameNamespace(ctx, old, newSlug); err != nil {
+			return nil, err
+		}
+		b, _ := json.Marshal(map[string]any{"renamed": old, "to": newSlug})
+		return &mcp.CallToolResult{Content: []mcp.Content{mcp.TextContent{Type: "text", Text: string(b)}}}, nil
+	})
+
+	mcpServer.AddTool(mcp.NewTool("merge_namespace",
+		mcp.WithDescription(render("merge_namespace_description")),
+		mcp.WithString("src", mcp.Description(render("merge_namespace_src")), mcp.Required()),
+		mcp.WithString("dst", mcp.Description(render("merge_namespace_dst")), mcp.Required()),
+	), func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		src := request.GetString("src", "")
+		dst := request.GetString("dst", "")
+		res, err := bc.Brain.MergeNamespace(ctx, src, dst)
+		if err != nil {
+			return nil, err
+		}
+		b, _ := json.Marshal(res)
+		return &mcp.CallToolResult{Content: []mcp.Content{mcp.TextContent{Type: "text", Text: string(b)}}}, nil
+	})
+
 	mcpServer.AddTool(mcp.NewTool("query_facts",
 		mcp.WithDescription(render("query_facts_description")),
 		mcp.WithString("namespaces", mcp.Description(render("namespaces_param"))),

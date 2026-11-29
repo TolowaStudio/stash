@@ -118,7 +118,15 @@ esac
 	}
 	f.git(t, "init", "-q")
 	f.write(t, "main.txt", "committed\n")
-	f.git(t, "add", "main.txt")
+	script, err := os.ReadFile(repoFile(t, "scripts/deploy-railway.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(f.repo, "scripts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "scripts/deploy-railway.sh", string(script))
+	f.git(t, "add", "main.txt", "scripts")
 	f.git(t, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "one")
 	f.sha = strings.TrimSpace(f.git(t, "rev-parse", "HEAD"))
 	return f
@@ -144,7 +152,7 @@ func (f deployFixture) write(t *testing.T, name, content string) {
 
 func (f deployFixture) deploy(t *testing.T, extraEnv []string, args ...string) (string, error) {
 	t.Helper()
-	cmd := exec.Command("sh", append([]string{repoFile(t, "scripts/deploy-railway.sh")}, args...)...)
+	cmd := exec.Command("sh", append([]string{filepath.Join(f.repo, "scripts", "deploy-railway.sh")}, args...)...)
 	cmd.Dir = f.repo
 	cmd.Env = append(append([]string{}, f.env...), extraEnv...)
 	out, err := cmd.CombinedOutput()
@@ -203,6 +211,30 @@ func TestDeployRailwayUploadsCommitWithItsSHA(t *testing.T) {
 		}
 	}
 	f.assertNoLeftovers(t)
+}
+
+func TestDeployRailwayIgnoresWorkingDirectory(t *testing.T) {
+	f := newDeployFixture(t)
+	other := newDeployFixture(t)
+	other.write(t, "other.txt", "another project\n")
+	other.git(t, "add", "other.txt")
+	other.git(t, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "two")
+
+	cmd := exec.Command("sh", filepath.Join(f.repo, "scripts", "deploy-railway.sh"))
+	cmd.Dir, cmd.Env = other.repo, f.env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("deploy failed: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(filepath.Join(f.upload, "REVISION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != f.sha+"\n" {
+		t.Errorf("uploaded REVISION = %q, want the script's own repo at %q", got, f.sha)
+	}
+	if _, err := os.Stat(filepath.Join(f.upload, "other.txt")); !os.IsNotExist(err) {
+		t.Error("the caller's repository was uploaded")
+	}
 }
 
 func TestDeployRailwayUnhappyPaths(t *testing.T) {

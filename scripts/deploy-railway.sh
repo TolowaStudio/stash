@@ -17,7 +17,9 @@ service="${RAILWAY_SERVICE:-stash}"
 environment="${RAILWAY_ENV:-production}"
 ref="${1:-HEAD}"
 
-root="$(git rev-parse --show-toplevel)"
+# The repository this script lives in, wherever it is called from: the working
+# directory must never decide what gets deployed as Stash.
+root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 sha="$(git -C "$root" rev-parse --verify "${ref}^{commit}")"
 cd "$root"
 

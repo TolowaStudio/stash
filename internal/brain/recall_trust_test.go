@@ -36,6 +36,17 @@ func TestApplyRecallMinScoreIgnoresUtilityBumpOnWeakSemantic(t *testing.T) {
 	}
 }
 
+func TestApplyRecallMinScoreKeepsHybridLexicalDespiteLowCosine(t *testing.T) {
+	in := []RecallResult{
+		{ID: 1, SemanticScore: 0.001, RetrievalMode: "hybrid_lexical", Content: "TOL-3942 shipped"},
+		{ID: 2, SemanticScore: 0.01, Content: "noise"},
+	}
+	out, below := applyRecallMinScore(in, DefaultRecallMinScore)
+	if below || len(out) != 1 || out[0].ID != 1 {
+		t.Fatalf("hybrid_lexical must survive floor, below=%v got %+v", below, out)
+	}
+}
+
 func TestDedupeRecallByEmbeddingKeepsNewestParaphrase(t *testing.T) {
 	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	newer := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)

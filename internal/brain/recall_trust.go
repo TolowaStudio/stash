@@ -34,6 +34,13 @@ func applyRecallMinScore(results []RecallResult, minScore float64) ([]RecallResu
 	}
 	filtered := make([]RecallResult, 0, len(results))
 	for _, r := range results {
+		// Hybrid lexical hits can surface with near-zero cosine (orthogonal
+		// embeddings) but strong FTS token overlap; do not drop them on the floor.
+		switch r.RetrievalMode {
+		case "hybrid_lexical", "lexical_degraded", "semantic+hybrid":
+			filtered = append(filtered, r)
+			continue
+		}
 		// Floor against semantic relevance (cosine), not utility bumps or rerank
 		// scores — matches the gold eval harness and foundation-audit semantics.
 		if float64(r.SemanticScore) >= minScore {

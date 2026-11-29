@@ -23,7 +23,7 @@ func HealthProbeContent(content string) bool {
 		strings.Contains(lower, "safe to forget") {
 		return true
 	}
-	if strings.Contains(content, "MotionOS memory spine canary mc-canary-") {
+	if strings.Contains(lower, "motionos memory spine canary mc-canary-") {
 		return true
 	}
 	return false

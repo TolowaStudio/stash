@@ -68,7 +68,29 @@ func (b *Brain) ForgetEpisode(ctx context.Context, namespaceSlugs []string, quer
 	return b.Forget(ctx, namespaceSlugs, ForgetInput{About: query})
 }
 
+type forgetAboutDeps struct {
+	resolveNS    func(context.Context, []string) ([]int64, error)
+	findExact    func(context.Context, []int64, string) (int64, error)
+	forgetEpByID func(context.Context, int64) (ForgetResult, error)
+	embed        func(context.Context, string) ([]float32, error)
+	findBestEp   func(context.Context, []int64, pgvector.Vector) (int64, float32, error)
+	findBestFact func(context.Context, []int64, pgvector.Vector) (int64, float32, error)
+	forgetFactID func(context.Context, int64) (ForgetResult, error)
+}
+
 func (b *Brain) forgetByAbout(ctx context.Context, namespaceSlugs []string, query string) (ForgetResult, error) {
+	return forgetByAboutWith(ctx, namespaceSlugs, query, forgetAboutDeps{
+		resolveNS:    b.resolveNamespaceIDs,
+		findExact:    b.findExactEpisodeID,
+		forgetEpByID: b.forgetEpisodeByID,
+		embed:        b.embedder.Embed,
+		findBestEp:   b.findBestEpisode,
+		findBestFact: b.findBestFact,
+		forgetFactID: b.forgetFactByID,
+	})
+}
+
+func forgetByAboutWith(ctx context.Context, namespaceSlugs []string, query string, deps forgetAboutDeps) (ForgetResult, error) {
 	var result ForgetResult
 	if err := validateContent(query); err != nil {
 		return result, err
@@ -79,31 +101,36 @@ func (b *Brain) forgetByAbout(ctx context.Context, namespaceSlugs []string, quer
 		}
 	}
 
-	nsIDs, err := b.resolveNamespaceIDs(ctx, namespaceSlugs)
+	nsIDs, err := deps.resolveNS(ctx, namespaceSlugs)
 	if err != nil {
 		return result, err
 	}
 
 	// Exact content match before semantic search so health-check canaries (and any
 	// verbatim forget string) remove the intended row in crowded namespaces.
-	if exactID, exactErr := b.findExactEpisodeID(ctx, nsIDs, query); exactErr == nil {
-		part, err := b.forgetEpisodeByID(ctx, exactID)
+	// Only fall through to semantic search when no exact match exists; real lookup
+	// errors must abort rather than risking soft-deleting a merely similar row.
+	exactID, exactErr := deps.findExact(ctx, nsIDs, query)
+	if exactErr == nil {
+		part, err := deps.forgetEpByID(ctx, exactID)
 		if err != nil {
 			return result, err
 		}
 		if part.RowsAffected > 0 {
 			return part, nil
 		}
+	} else if !errors.Is(exactErr, ErrEpisodeNotFound) {
+		return result, exactErr
 	}
 
-	vec, err := b.embedder.Embed(ctx, query)
+	vec, err := deps.embed(ctx, query)
 	if err != nil {
 		return result, fmt.Errorf("embed: %w", err)
 	}
 	pgVec := pgvector.NewVector(vec)
 
-	epID, epScore, epErr := b.findBestEpisode(ctx, nsIDs, pgVec)
-	factID, factScore, factErr := b.findBestFact(ctx, nsIDs, pgVec)
+	epID, epScore, epErr := deps.findBestEp(ctx, nsIDs, pgVec)
+	factID, factScore, factErr := deps.findBestFact(ctx, nsIDs, pgVec)
 
 	if epErr != nil && factErr != nil {
 		return result, ErrMemoryNotFound
@@ -118,7 +145,7 @@ func (b *Brain) forgetByAbout(ctx context.Context, namespaceSlugs []string, quer
 	}
 
 	if forgetEpisode {
-		part, err := b.forgetEpisodeByID(ctx, epID)
+		part, err := deps.forgetEpByID(ctx, epID)
 		if err != nil {
 			return result, err
 		}
@@ -126,7 +153,7 @@ func (b *Brain) forgetByAbout(ctx context.Context, namespaceSlugs []string, quer
 	}
 
 	if forgetFact {
-		part, err := b.forgetFactByID(ctx, factID)
+		part, err := deps.forgetFactID(ctx, factID)
 		if err != nil {
 			if forgetEpisode && errors.Is(err, ErrFactNotFound) {
 				// Already removed by episode cascade.

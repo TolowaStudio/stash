@@ -81,40 +81,48 @@ func TestPurgeHealthProbesIntegration(t *testing.T) {
 	b, ctx := openEpisodeOnlyTestBrain(t, DefaultConfig())
 	stamp := time.Now().UnixNano()
 	slug := fmt.Sprintf("%s/purge-%d", HealthProbeNamespacePrefix, stamp)
+	childSlug := slug + "/child"
+	otherSlug := fmt.Sprintf("%s/other-%d", HealthProbeNamespacePrefix, stamp)
 	nsID := createTestNamespace(t, b, ctx, slug)
+	childNSID := createTestNamespace(t, b, ctx, childSlug)
+	otherNSID := createTestNamespace(t, b, ctx, otherSlug)
 
-	insertEpisode := func(content string) {
+	insertEpisode := func(targetNSID int64, content string) {
 		t.Helper()
 		if _, err := b.pool.Exec(ctx,
 			`INSERT INTO episodes (namespace_id, content, embedding, embedding_model, occurred_at)
 			 VALUES ($1, $2, $3, 'test-embedding', now())`,
-			nsID, content, pgvector.NewVector([]float32{1, 0, 0}),
+			targetNSID, content, pgvector.NewVector([]float32{1, 0, 0}),
 		); err != nil {
 			t.Fatal(err)
 		}
 	}
-	insertFact := func(content string) {
+	insertFact := func(targetNSID int64, content string) {
 		t.Helper()
 		if _, err := b.pool.Exec(ctx,
 			`INSERT INTO facts (namespace_id, content, embedding, embedding_model, confidence, valid_from)
 			 VALUES ($1, $2, $3, 'test-embedding', 0.9, now())`,
-			nsID, content, pgvector.NewVector([]float32{1, 0, 0}),
+			targetNSID, content, pgvector.NewVector([]float32{1, 0, 0}),
 		); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	probe := "MotionOS memory spine canary mc-canary-purge. Ephemeral health probe — safe to forget."
-	insertEpisode(probe)
-	insertFact(probe)
-	insertEpisode("permanent product note")
+	childProbe := "2026-09-04 Stash health probe: steward write round-trip. Safe to forget."
+	insertEpisode(nsID, probe)
+	insertFact(nsID, probe)
+	insertEpisode(nsID, "permanent product note")
+	insertEpisode(childNSID, childProbe)
+	insertFact(childNSID, childProbe)
+	insertEpisode(otherNSID, probe)
 
 	dry, err := b.PurgeHealthProbes(ctx, slug, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dry.Matched != 2 {
-		t.Fatalf("dry run matched = %d, want 2", dry.Matched)
+	if dry.Matched != 4 {
+		t.Fatalf("dry run matched = %d, want 4 (2 in root + 2 in child descendant)", dry.Matched)
 	}
 
 	backup := filepath.Join(t.TempDir(), "health-probes-backup.json")
@@ -122,8 +130,8 @@ func TestPurgeHealthProbesIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied.Matched != 2 || applied.Forgotten < 2 {
-		t.Fatalf("apply = %+v, want matched=2 forgotten>=2", applied)
+	if applied.Matched != 4 || applied.Forgotten < 4 {
+		t.Fatalf("apply = %+v, want matched=4 forgotten>=4", applied)
 	}
 
 	raw, err := os.ReadFile(backup)
@@ -134,8 +142,15 @@ func TestPurgeHealthProbesIntegration(t *testing.T) {
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("backup rows = %d, want 2", len(rows))
+	if len(rows) != 4 {
+		t.Fatalf("backup rows = %d, want 4", len(rows))
+	}
+	seenSlugs := map[string]bool{}
+	for _, r := range rows {
+		seenSlugs[r.NamespaceSlug] = true
+	}
+	if !seenSlugs[slug] || !seenSlugs[childSlug] {
+		t.Fatalf("expected backup rows from both %s and descendant %s, got %v", slug, childSlug, seenSlugs)
 	}
 
 	var remaining int
@@ -147,6 +162,28 @@ func TestPurgeHealthProbesIntegration(t *testing.T) {
 	}
 	if remaining != 1 {
 		t.Fatalf("active episodes after purge = %d, want 1 (non-probe left)", remaining)
+	}
+
+	var childRemaining int
+	if err := b.pool.QueryRow(ctx,
+		`SELECT count(*) FROM episodes WHERE namespace_id = $1 AND deleted_at IS NULL`,
+		childNSID,
+	).Scan(&childRemaining); err != nil {
+		t.Fatal(err)
+	}
+	if childRemaining != 0 {
+		t.Fatalf("active child episodes after purge = %d, want 0", childRemaining)
+	}
+
+	var otherRemaining int
+	if err := b.pool.QueryRow(ctx,
+		`SELECT count(*) FROM episodes WHERE namespace_id = $1 AND deleted_at IS NULL`,
+		otherNSID,
+	).Scan(&otherRemaining); err != nil {
+		t.Fatal(err)
+	}
+	if otherRemaining != 1 {
+		t.Fatalf("sibling namespace episode must remain untouched, got %d", otherRemaining)
 	}
 
 	again, err := b.PurgeHealthProbes(ctx, slug, "", true)

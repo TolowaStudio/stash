@@ -366,6 +366,24 @@ func TestForgetByAboutExactLookupErrorStopsBeforeSemanticSearch(t *testing.T) {
 			t.Fatalf("res = %+v", res)
 		}
 	})
+
+	t.Run("exact match already gone does not fall through to semantic search", func(t *testing.T) {
+		res, err := forgetByAboutWith(context.Background(), []string{"/system/healthcheck"}, "canary", forgetAboutDeps{
+			resolveNS:    func(context.Context, []string) ([]int64, error) { return []int64{1}, nil },
+			findExact:    func(context.Context, []int64, string) (int64, error) { return 42, nil },
+			forgetEpByID: func(context.Context, int64) (ForgetResult, error) { return ForgetResult{}, nil },
+			embed: func(context.Context, string) ([]float32, error) {
+				t.Fatal("embed must not be called after an exact match, even with 0 rows affected")
+				return nil, nil
+			},
+			findBestEp:   func(context.Context, []int64, pgvector.Vector) (int64, float32, error) { return 0, 0, nil },
+			findBestFact: func(context.Context, []int64, pgvector.Vector) (int64, float32, error) { return 0, 0, nil },
+			forgetFactID: func(context.Context, int64) (ForgetResult, error) { return ForgetResult{}, nil },
+		})
+		if err != nil || res.RowsAffected != 0 {
+			t.Fatalf("res=%+v err=%v", res, err)
+		}
+	})
 }
 
 type stubReasoner struct{}

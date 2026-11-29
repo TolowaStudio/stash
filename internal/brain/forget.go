@@ -116,9 +116,10 @@ func forgetByAboutWith(ctx context.Context, namespaceSlugs []string, query strin
 		if err != nil {
 			return result, err
 		}
-		if part.RowsAffected > 0 {
-			return part, nil
-		}
+		// Exact row found: never fall through to semantic search, even when
+		// a concurrent forget already removed it (0 rows) — that could delete
+		// a merely similar row.
+		return part, nil
 	} else if !errors.Is(exactErr, ErrEpisodeNotFound) {
 		return result, exactErr
 	}

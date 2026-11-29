@@ -81,8 +81,8 @@ func TestApplyDedupeManifestDryRunPlansWithoutWriting(t *testing.T) {
 	if len(report.Merges) != 0 {
 		t.Fatalf("expected 0 executed merges in dry-run, got %d", len(report.Merges))
 	}
-	if len(report.SkippedMerges) != len(m.Merges) {
-		t.Fatalf("expected %d planned merges, got %d", len(m.Merges), len(report.SkippedMerges))
+	if len(report.PlannedMerges) != len(m.Merges) {
+		t.Fatalf("expected %d planned merges, got %d", len(m.Merges), len(report.PlannedMerges))
 	}
 }
 
@@ -159,7 +159,7 @@ func TestApplyDedupeManifestApplyPreservesCountsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dry.SkippedMerges) != 1 || len(dry.Merges) != 0 {
+	if len(dry.PlannedMerges) != 1 || len(dry.Merges) != 0 {
 		t.Fatalf("dry-run report unexpected: %+v", dry)
 	}
 	if _, err := b.GetNamespace(ctx, srcSlug); err != nil {

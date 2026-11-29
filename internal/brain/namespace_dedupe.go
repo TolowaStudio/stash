@@ -48,14 +48,29 @@ func (b *Brain) CountMemoryRows(ctx context.Context) (MemoryRowCounts, error) {
 	return c, nil
 }
 
-// ApplyDedupeManifest performs manifest merges and description updates atomically
-// per step. When dryRun is true, no database writes occur.
+// CountNamespaceMemoryRows returns memory row totals for one namespace (exact slug).
+func (b *Brain) CountNamespaceMemoryRows(ctx context.Context, slug string) (MemoryRowCounts, error) {
+	var c MemoryRowCounts
+	for table, dest := range map[string]*int64{
+		"episodes":      &c.Episodes,
+		"facts":         &c.Facts,
+		"relationships": &c.Relationships,
+	} {
+		q := fmt.Sprintf("SELECT count(*) FROM %s t JOIN namespaces n ON n.id = t.namespace_id WHERE n.slug = $1", table)
+		if err := b.pool.QueryRow(ctx, q, slug).Scan(dest); err != nil {
+			return c, fmt.Errorf("count %s: %w", table, err)
+		}
+	}
+	return c, nil
+}
+
+// DedupeReport is the result of ApplyDedupeManifest.
 type DedupeReport struct {
 	DryRun           bool            `json:"dry_run"`
 	Before           MemoryRowCounts `json:"before"`
 	After            MemoryRowCounts `json:"after"`
 	Merges           []*MergeResult  `json:"merges,omitempty"`
-	SkippedMerges    []string        `json:"skipped_merges,omitempty"`
+	PlannedMerges    []string        `json:"planned_merges,omitempty"`
 	DescriptionEdits []string        `json:"description_edits,omitempty"`
 }
 
@@ -71,6 +86,11 @@ func LoadDedupeManifest(path string) (*DedupeManifest, error) {
 	return &m, nil
 }
 
+// ApplyDedupeManifest performs manifest merges and description updates. When
+// dryRun is true, no database writes occur and merges are only listed under
+// PlannedMerges. In apply mode it enforces memory preservation itself (so the
+// CLI and any other caller get it): each merge must leave dst with src+dst rows,
+// and the global total must be unchanged.
 func (b *Brain) ApplyDedupeManifest(ctx context.Context, m *DedupeManifest, dryRun bool) (*DedupeReport, error) {
 	before, err := b.CountMemoryRows(ctx)
 	if err != nil {
@@ -80,12 +100,28 @@ func (b *Brain) ApplyDedupeManifest(ctx context.Context, m *DedupeManifest, dryR
 
 	for _, pair := range m.Merges {
 		if dryRun {
-			report.SkippedMerges = append(report.SkippedMerges, fmt.Sprintf("%s -> %s", pair.Src, pair.Dst))
+			report.PlannedMerges = append(report.PlannedMerges, fmt.Sprintf("%s -> %s", pair.Src, pair.Dst))
 			continue
+		}
+		srcBefore, err := b.CountNamespaceMemoryRows(ctx, pair.Src)
+		if err != nil {
+			return report, fmt.Errorf("count %s: %w", pair.Src, err)
+		}
+		dstBefore, err := b.CountNamespaceMemoryRows(ctx, pair.Dst)
+		if err != nil {
+			return report, fmt.Errorf("count %s: %w", pair.Dst, err)
 		}
 		res, err := b.MergeNamespace(ctx, pair.Src, pair.Dst)
 		if err != nil {
 			return report, fmt.Errorf("merge %s into %s: %w", pair.Src, pair.Dst, err)
+		}
+		dstAfter, err := b.CountNamespaceMemoryRows(ctx, pair.Dst)
+		if err != nil {
+			return report, fmt.Errorf("count %s: %w", pair.Dst, err)
+		}
+		if want := srcBefore.Total() + dstBefore.Total(); dstAfter.Total() != want {
+			return report, fmt.Errorf("merge %s into %s: destination rows %d, want %d (src %d + dst %d)",
+				pair.Src, pair.Dst, dstAfter.Total(), want, srcBefore.Total(), dstBefore.Total())
 		}
 		report.Merges = append(report.Merges, res)
 	}

@@ -23,8 +23,5 @@ func namespaceApplyDedupeCmd(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	if !dryRun && report.Before.Total() != report.After.Total() {
-		return fmt.Errorf("memory row total changed: before=%d after=%d", report.Before.Total(), report.After.Total())
-	}
 	return printJSON(report)
 }

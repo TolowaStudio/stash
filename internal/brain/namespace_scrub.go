@@ -10,7 +10,7 @@ import (
 var staleHostingPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\s*Vercel project:[^.]*\.`),
 	regexp.MustCompile(`(?i)\s*DNS still on Webflow — cutover to Vercel is pending\.`),
-	regexp.MustCompile(`(?i)leaving Cloudflare Workers/OpenNext/R2 for Cloud Run \+ GCS\.`),
+	regexp.MustCompile(`(?i)(?:Runtime is )?leaving Cloudflare Workers/OpenNext/R2 for Cloud Run \+ GCS\.`),
 	regexp.MustCompile(`(?i)\s*Sole active GCP workload \(GKE\) per the GTM Stack Reference — kept on GCP for Kubernetes-level orchestration; not migrating to Railway\.`),
 }
 

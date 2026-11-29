@@ -13,7 +13,8 @@ func TestScrubStaleHostingNotes(t *testing.T) {
 	}
 
 	gallery := `Tolowa Gallery storefront. Runtime is leaving Cloudflare Workers/OpenNext/R2 for Cloud Run + GCS. WIP, not a live shop.`
-	if got := ScrubStaleHostingNotes(gallery); !strings.Contains(got, "WIP") || strings.Contains(strings.ToLower(got), "cloudflare") {
-		t.Fatalf("expected gallery scrub without Cloudflare migration note, got %q", got)
+	got := ScrubStaleHostingNotes(gallery)
+	if got != "Tolowa Gallery storefront. WIP, not a live shop." || strings.Contains(strings.ToLower(got), "cloudflare") || strings.Contains(got, "Runtime is") {
+		t.Fatalf("expected gallery scrub without Cloudflare migration note or dangling fragment, got %q", got)
 	}
 }

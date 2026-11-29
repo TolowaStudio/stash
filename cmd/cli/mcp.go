@@ -357,18 +357,9 @@ func newMCPServerWithContextReader(bc *bootstrap.Context, ctxReader mcpContextRe
 		mcp.WithString("name", mcp.Description(render("edit_namespace_name"))),
 		mcp.WithString("description", mcp.Description(render("edit_namespace_description_param"))),
 	), func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		slug := request.GetString("slug", "")
-		var name, desc *string
-		if request.GetString("name", "") != "" {
-			v := request.GetString("name", "")
-			name = &v
-		}
-		if request.GetString("description", "") != "" {
-			v := request.GetString("description", "")
-			desc = &v
-		}
-		if name == nil && desc == nil {
-			return nil, fmt.Errorf("nothing to change: pass name and/or description")
+		slug, name, desc, err := parseMCPEditNamespaceRequest(request)
+		if err != nil {
+			return nil, err
 		}
 		if err := bc.Brain.UpdateNamespaceDescription(ctx, slug, name, desc); err != nil {
 			return nil, err
@@ -994,4 +985,30 @@ func runConsolidationTicker(ctx context.Context, bc *bootstrap.Context, cmd *cli
 			return
 		}
 	}
+}
+
+// parseMCPEditNamespaceRequest extracts edit_namespace arguments. A field that is
+// present, even as an empty string, is applied (so a description can be cleared);
+// an absent field is left unchanged. A name may not be empty.
+func parseMCPEditNamespaceRequest(request mcp.CallToolRequest) (slug string, name, desc *string, err error) {
+	args := request.GetArguments()
+	slug = request.GetString("slug", "")
+	if slug == "" {
+		return "", nil, nil, fmt.Errorf("slug is required")
+	}
+	if _, ok := args["name"].(string); ok {
+		v := request.GetString("name", "")
+		if v == "" {
+			return "", nil, nil, fmt.Errorf("name must not be empty")
+		}
+		name = &v
+	}
+	if _, ok := args["description"].(string); ok {
+		v := request.GetString("description", "")
+		desc = &v
+	}
+	if name == nil && desc == nil {
+		return "", nil, nil, fmt.Errorf("nothing to change: pass name and/or description")
+	}
+	return slug, name, desc, nil
 }

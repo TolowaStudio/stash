@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -92,7 +93,7 @@ func (b *Brain) PurgeHealthProbes(ctx context.Context, namespacePrefix, backupPa
 		}
 	}
 
-	f, err := os.Create(backupPath)
+	f, err := os.OpenFile(backupPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return result, fmt.Errorf("open backup: %w", err)
 	}
@@ -115,9 +116,15 @@ func (b *Brain) PurgeHealthProbes(ctx context.Context, namespacePrefix, backupPa
 		}
 		forgotten += int(part.RowsAffected)
 	}
-	if len(factIDs) > 0 {
-		part, err := b.forgetByIDs(ctx, ForgetTargetFact, factIDs)
+	// Facts derived from a probe episode are already removed by the episode
+	// cascade; treat those as done instead of aborting mid-purge.
+	for _, id := range factIDs {
+		part, err := b.forgetFactByID(ctx, id)
 		if err != nil {
+			if errors.Is(err, ErrFactNotFound) {
+				continue
+			}
+			result.Forgotten = forgotten
 			return result, err
 		}
 		forgotten += int(part.RowsAffected)

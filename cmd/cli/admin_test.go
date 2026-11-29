@@ -20,6 +20,11 @@ func TestAdminPurgeHealthProbesFlags(t *testing.T) {
 			t.Errorf("flag --%s not registered", n)
 		}
 	}
+	for _, f := range c.Flags {
+		if sf, ok := f.(*cli.StringFlag); ok && sf.Name == "namespace" && sf.Value != "/system/healthcheck" {
+			t.Errorf("namespace default = %q, want /system/healthcheck", sf.Value)
+		}
+	}
 }
 
 func TestAdminPurgeHealthProbesRequiresBackupWhenApplying(t *testing.T) {

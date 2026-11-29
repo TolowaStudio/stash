@@ -194,3 +194,39 @@ func TestPurgeHealthProbesIntegration(t *testing.T) {
 		t.Fatalf("probe count after purge = %d, want 0", again.Matched)
 	}
 }
+
+func TestPurgeHealthProbesFactDerivedFromProbeEpisode(t *testing.T) {
+	b, ctx := openEpisodeOnlyTestBrain(t, DefaultConfig())
+	slug := fmt.Sprintf("%s/purge-derived-%d", HealthProbeNamespacePrefix, time.Now().UnixNano())
+	nsID := createTestNamespace(t, b, ctx, slug)
+	probe := "MotionOS memory spine canary mc-canary-derived. Ephemeral health probe — safe to forget."
+	vec := pgvector.NewVector([]float32{1, 0, 0})
+
+	var epID, factID int64
+	if err := b.pool.QueryRow(ctx,
+		`INSERT INTO episodes (namespace_id, content, embedding, embedding_model, occurred_at)
+		 VALUES ($1, $2, $3, 'test-embedding', now()) RETURNING id`, nsID, probe, vec).Scan(&epID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.pool.QueryRow(ctx,
+		`INSERT INTO facts (namespace_id, content, embedding, embedding_model, confidence, valid_from)
+		 VALUES ($1, $2, $3, 'test-embedding', 0.9, now()) RETURNING id`, nsID, probe, vec).Scan(&factID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.pool.Exec(ctx, `INSERT INTO fact_sources (fact_id, episode_id) VALUES ($1, $2)`, factID, epID); err != nil {
+		t.Fatal(err)
+	}
+
+	backup := filepath.Join(t.TempDir(), "backup.json")
+	res, err := b.PurgeHealthProbes(ctx, slug, backup, false)
+	if err != nil {
+		t.Fatalf("purge must tolerate cascade-removed facts: %v", err)
+	}
+	if res.Matched != 2 {
+		t.Fatalf("matched = %d, want 2", res.Matched)
+	}
+	var left int
+	if err := b.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM facts WHERE id=$1 AND deleted_at IS NULL)+(SELECT count(*) FROM episodes WHERE id=$2 AND deleted_at IS NULL)`, factID, epID).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("rows left = %d err=%v", left, err)
+	}
+}

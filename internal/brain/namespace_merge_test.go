@@ -37,7 +37,7 @@ func TestMergeRenameEditNamespaceIntegration(t *testing.T) {
 		}
 	}
 	for i, s := range []string{a, a, c} {
-		if _, err := b.Remember(ctx, s, fmt.Sprintf("memory %d", i), time.Now()); err != nil {
+		if _, err := b.Remember(ctx, s, fmt.Sprintf("memory %d", i), nil); err != nil {
 			t.Fatal(err)
 		}
 	}

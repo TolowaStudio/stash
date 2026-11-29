@@ -228,6 +228,31 @@ func (b *Brain) validateMergeEndpoints(ctx context.Context, q namespaceQueryRow,
 	return nil
 }
 
+// resolveCanonicalNamespace maps a row id (possibly merged) to the live canonical slug/id.
+func (b *Brain) resolveCanonicalNamespace(ctx context.Context, rowID int64) (CreateNamespaceResult, error) {
+	canonicalID, err := b.resolveMergedIntoChain(ctx, rowID)
+	if err != nil {
+		return CreateNamespaceResult{}, err
+	}
+	slug, err := b.lookupNamespaceSlugByID(ctx, canonicalID)
+	if err != nil {
+		return CreateNamespaceResult{}, err
+	}
+	return CreateNamespaceResult{ID: canonicalID, Slug: slug, Created: false}, nil
+}
+
+func (b *Brain) lookupNamespaceSlugByID(ctx context.Context, id int64) (string, error) {
+	var slug string
+	err := b.pool.QueryRow(ctx, `SELECT slug FROM namespaces WHERE id = $1`, id).Scan(&slug)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return "", ErrNamespaceNotFound
+		}
+		return "", fmt.Errorf("lookup namespace slug: %w", err)
+	}
+	return slug, nil
+}
+
 // lookupNamespaceRowID returns the namespaces.id for an exact slug (not merged_into redirect).
 func (b *Brain) lookupNamespaceRowID(ctx context.Context, slug string) (int64, error) {
 	var id int64

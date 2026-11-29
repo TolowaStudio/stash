@@ -18,7 +18,7 @@ func (b *Brain) CreateNamespace(ctx context.Context, slug, name, description str
 	}
 
 	if existingID, err := b.lookupNamespaceRowID(ctx, slug); err == nil {
-		return CreateNamespaceResult{ID: existingID, Slug: slug, Created: false}, nil
+		return b.resolveCanonicalNamespace(ctx, existingID)
 	} else if err != ErrNamespaceNotFound {
 		return CreateNamespaceResult{}, err
 	}
@@ -89,12 +89,24 @@ func (b *Brain) findNamespaceByNormalizedKey(ctx context.Context, slug string) (
 	return CreateNamespaceResult{}, false, rows.Err()
 }
 
-// GetNamespace returns a namespace by slug.
+// GetNamespace returns the canonical namespace for a slug (follows merged_into).
 func (b *Brain) GetNamespace(ctx context.Context, slug string) (*models.Namespace, error) {
+	rowID, err := b.lookupNamespaceRowID(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	canonicalID, err := b.resolveMergedIntoChain(ctx, rowID)
+	if err != nil {
+		return nil, err
+	}
+	return b.getNamespaceByID(ctx, canonicalID)
+}
+
+func (b *Brain) getNamespaceByID(ctx context.Context, id int64) (*models.Namespace, error) {
 	var ns models.Namespace
 	err := b.pool.QueryRow(ctx,
-		"SELECT id, slug, name, description, merged_into, created_at, updated_at FROM namespaces WHERE slug = $1",
-		slug,
+		"SELECT id, slug, name, description, merged_into, created_at, updated_at FROM namespaces WHERE id = $1",
+		id,
 	).Scan(&ns.ID, &ns.Slug, &ns.Name, &ns.Description, &ns.MergedInto, &ns.CreatedAt, &ns.UpdatedAt)
 	if err != nil {
 		if err == pgx.ErrNoRows {

@@ -100,6 +100,21 @@ func TestAdminMergeNamespaceIntegration(t *testing.T) {
 		t.Fatalf("merged slug should resolve to into id %d, got %d", intoRes.ID, canonical)
 	}
 
+	createAgain, err := b.CreateNamespace(ctx, from, "from", "retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if createAgain.Created || createAgain.ID != intoRes.ID || createAgain.Slug != into {
+		t.Fatalf("create_namespace on merged slug should return canonical %+v", createAgain)
+	}
+	gotNS, err := b.GetNamespace(ctx, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotNS.ID != intoRes.ID || gotNS.Slug != into {
+		t.Fatalf("GetNamespace on merged slug should return canonical %+v", gotNS)
+	}
+
 	var onInto int
 	if err := b.pool.QueryRow(ctx, `SELECT COUNT(*) FROM episodes WHERE namespace_id = $1 AND id = $2`, intoRes.ID, epID).Scan(&onInto); err != nil {
 		t.Fatal(err)

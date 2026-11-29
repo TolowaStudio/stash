@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -95,5 +97,39 @@ func TestShadowBaseURLFallsBackToTheLiveEndpoint(t *testing.T) {
 	cfg.ShadowEmbeddingBaseURL = "https://other.example/v1"
 	if got := cfg.ShadowBaseURL(); got != "https://other.example/v1" {
 		t.Fatalf("explicit shadow base URL must win, got %q", got)
+	}
+}
+
+func TestNewFromFile_EpisodeOnlyNamespacesDefault(t *testing.T) {
+	required := map[string]string{
+		"STASH_POSTGRES_DSN":      "postgres://localhost:5432/stash",
+		"STASH_VECTOR_DIM":        "1024",
+		"STASH_MAX_RESULT_SIZE":   "100",
+		"STASH_OPENAI_API_KEY":    "sk-test",
+		"STASH_OPENAI_BASE_URL":   "https://api.example/v1",
+		"STASH_EMBEDDING_MODEL":   "text-embedding-test",
+		"STASH_REASONER_MODEL":    "reasoner-test",
+		"STASH_REASONER_API_KEY":  "sk-reasoner",
+		"STASH_REASONER_BASE_URL": "https://api.example/v1",
+		"STASH_CONTEXT_TTL":       "1h",
+		"STASH_HTTP_ADDR":         ":8080",
+		"STASH_LOG_LEVEL":         "info",
+		"STASH_LOG_FORMAT":        "json",
+	}
+	for k, v := range required {
+		t.Setenv(k, v)
+	}
+	t.Setenv("STASH_EPISODE_ONLY_NAMESPACES", "")
+	if err := os.Unsetenv("STASH_EPISODE_ONLY_NAMESPACES"); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := NewFromFile(filepath.Join(t.TempDir(), "nonexistent.env"))
+	if err != nil {
+		t.Fatalf("NewFromFile failed: %v", err)
+	}
+	const want = "/system/healthcheck,/projects/fleet"
+	if cfg.EpisodeOnlyNamespaces != want {
+		t.Fatalf("EpisodeOnlyNamespaces = %q, want %q", cfg.EpisodeOnlyNamespaces, want)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -199,7 +198,7 @@ func TestApplyDedupeManifestApplyPreservesCountsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(scrubbedNS.Description, "Cloudflare Workers/OpenNext/R2") {
-		t.Fatalf("expected stale boilerplate scrubbed, got %q", scrubbedNS.Description)
+	if scrubbedNS.Description != "App live on Cloud Run." {
+		t.Fatalf("expected exact scrubbed description, got %q", scrubbedNS.Description)
 	}
 }

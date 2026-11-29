@@ -26,6 +26,7 @@ func ScrubStaleHostingNotes(description string) string {
 	for strings.Contains(out, "  ") {
 		out = strings.ReplaceAll(out, "  ", " ")
 	}
+	out = strings.TrimRight(out, " \t;,:")
 	if out != "" && !strings.HasSuffix(out, ".") {
 		out += "."
 	}

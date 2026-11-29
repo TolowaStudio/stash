@@ -7,7 +7,7 @@ import (
 
 func TestNamespaceDestructiveUsageDoesNotImplyAutomaticBackup(t *testing.T) {
 	for name, usage := range map[string]string{
-		"merge":       namespaceMergeUsage,
+		"merge":        namespaceMergeUsage,
 		"apply-dedupe": namespaceApplyDedupeUsage,
 	} {
 		if strings.Contains(usage, "(pg_dump first)") {

@@ -90,6 +90,16 @@ func main() {
 					},
 					{Name: "merge", Usage: "Merge <src> into <dst>, deleting no memories (pg_dump first)", Action: namespaceMergeCmd},
 					{
+						Name:   "apply-dedupe",
+						Usage:  "Apply a SHOP-102-style merge manifest (pg_dump first)",
+						Action: namespaceApplyDedupeCmd,
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "manifest", Usage: "Path to dedupe JSON manifest", Required: true},
+							&cli.BoolFlag{Name: "dry-run", Value: true, Usage: "Plan only (default true)"},
+							&cli.BoolFlag{Name: "apply", Usage: "Run merges and description edits"},
+						},
+					},
+					{
 						Name:   "list",
 						Usage:  "List namespaces",
 						Action: namespaceListCmd,

@@ -129,5 +129,8 @@ func (b *Brain) ApplyDedupeManifest(ctx context.Context, m *DedupeManifest, dryR
 		return nil, err
 	}
 	report.After = after
+	if !dryRun && report.Before.Total() != report.After.Total() {
+		return report, fmt.Errorf("memory row total changed: before=%d after=%d", report.Before.Total(), report.After.Total())
+	}
 	return report, nil
 }

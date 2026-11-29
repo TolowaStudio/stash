@@ -244,19 +244,37 @@ func (b *Brain) resolveNamespaceID(ctx context.Context, path string) (int64, err
 	return b.resolveMergedIntoChain(ctx, id)
 }
 
+const maxMergeChainDepth = 64
+
 func (b *Brain) resolveMergedIntoChain(ctx context.Context, startID int64) (int64, error) {
-	id := startID
-	for {
+	return walkMergedIntoChain(startID, func(id int64) (*int64, error) {
 		var mergedInto *int64
 		err := b.pool.QueryRow(ctx, `SELECT merged_into FROM namespaces WHERE id = $1`, id).Scan(&mergedInto)
 		if err != nil {
-			return 0, fmt.Errorf("resolve merged_into: %w", err)
+			return nil, fmt.Errorf("resolve merged_into: %w", err)
+		}
+		return mergedInto, nil
+	})
+}
+
+func walkMergedIntoChain(startID int64, next func(int64) (*int64, error)) (int64, error) {
+	id := startID
+	seen := map[int64]bool{id: true}
+	for step := 0; step < maxMergeChainDepth; step++ {
+		mergedInto, err := next(id)
+		if err != nil {
+			return 0, err
 		}
 		if mergedInto == nil {
 			return id, nil
 		}
+		if seen[*mergedInto] {
+			return 0, fmt.Errorf("brain: namespace merge cycle detected at id %d", *mergedInto)
+		}
+		seen[*mergedInto] = true
 		id = *mergedInto
 	}
+	return 0, fmt.Errorf("brain: namespace merge chain exceeded %d hops from id %d", maxMergeChainDepth, startID)
 }
 
 // ResolveNamespaceIDs resolves a list of paths to namespace IDs.

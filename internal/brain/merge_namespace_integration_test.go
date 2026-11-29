@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,5 +118,136 @@ func TestAdminMergeNamespaceIntegration(t *testing.T) {
 	}
 	if wrote != 1 {
 		t.Fatal("write via merged slug should land on canonical namespace")
+	}
+
+	// Recall & descendant resolution path must resolve merged slug (and preserve loser's child namespaces).
+	var factID int64
+	if err := b.pool.QueryRow(ctx,
+		`INSERT INTO facts (namespace_id, content, embedding, embedding_model, confidence, valid_from)
+		 VALUES ($1, 'canonical fact after merge', $2, 'test-embedding', 0.9, now()) RETURNING id`,
+		intoRes.ID, vec,
+	).Scan(&factID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = b.pool.Exec(context.Background(), "DELETE FROM facts WHERE id = $1", factID)
+	})
+
+	childSlug := from + "/child"
+	childRes, err := b.CreateNamespace(ctx, childSlug, "child", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = b.pool.Exec(context.Background(), "DELETE FROM namespaces WHERE id = $1", childRes.ID)
+	})
+
+	descIDs, err := b.resolveNamespaceIDWithDescendants(ctx, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasInto, hasChild := false, false
+	for _, id := range descIDs {
+		if id == intoRes.ID {
+			hasInto = true
+		}
+		if id == childRes.ID {
+			hasChild = true
+		}
+	}
+	if !hasInto || !hasChild {
+		t.Fatalf("resolveNamespaceIDWithDescendants(%q) = %v, want both canonical %d and child %d", from, descIDs, intoRes.ID, childRes.ID)
+	}
+
+	recalled, err := b.Recall(ctx, []string{from}, "canonical fact after merge", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundFact := false
+	for _, r := range recalled {
+		if r.ID == factID && r.Type == "fact" {
+			foundFact = true
+			break
+		}
+	}
+	if !foundFact {
+		t.Fatalf("Recall via merged slug %q did not return canonical fact %d: %+v", from, factID, recalled)
+	}
+
+	// Already-merged source must be rejected.
+	if _, err := b.AdminMergeNamespace(ctx, from, into, false); err == nil {
+		t.Fatal("expected already-merged source to be rejected")
+	}
+
+	// Reverse merge (cycle) must be rejected.
+	if _, err := b.AdminMergeNamespace(ctx, into, from, false); err == nil {
+		t.Fatal("expected reverse merge cycle into merged target to be rejected")
+	}
+
+	// Merging a third namespace into an already-merged target must be rejected.
+	third := fmt.Sprintf("/merge-third-%d", stamp)
+	thirdRes, err := b.CreateNamespace(ctx, third, "third", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = b.pool.Exec(context.Background(), "DELETE FROM namespaces WHERE id = $1", thirdRes.ID)
+	})
+	if _, err := b.AdminMergeNamespace(ctx, third, from, false); err == nil {
+		t.Fatal("expected merge into already-merged target to be rejected")
+	}
+}
+
+func TestAdminMergeNamespace_ContextsConflictAborts(t *testing.T) {
+	b, ctx := openEpisodeOnlyTestBrain(t, DefaultConfig())
+	stamp := time.Now().UnixNano()
+	from := fmt.Sprintf("/merge-ctx-from-%d", stamp)
+	into := fmt.Sprintf("/merge-ctx-into-%d", stamp)
+
+	fromRes, err := b.CreateNamespace(ctx, from, "from", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intoRes, err := b.CreateNamespace(ctx, into, "into", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = b.pool.Exec(context.Background(), "DELETE FROM contexts WHERE namespace_id = ANY($1)", []int64{fromRes.ID, intoRes.ID})
+		_, _ = b.pool.Exec(context.Background(), "DELETE FROM namespaces WHERE id = ANY($1)", []int64{fromRes.ID, intoRes.ID})
+	})
+
+	if err := b.SetContext(ctx, from, "from focus", time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetContext(ctx, into, "into focus", time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.pool.Exec(ctx,
+		`INSERT INTO episodes (namespace_id, content, embedding, embedding_model) VALUES ($1, 'ep-before-abort', $2, 'test-embedding')`,
+		fromRes.ID, pgvector.NewVector([]float32{1, 0, 0}),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = b.AdminMergeNamespace(ctx, from, into, false)
+	if err == nil || !strings.Contains(err.Error(), "both namespaces have context rows") {
+		t.Fatalf("expected contexts conflict error, got %v", err)
+	}
+
+	// Verify transaction rolled back: episode stays on from and merged_into remains NULL.
+	var onFrom int
+	if err := b.pool.QueryRow(ctx, `SELECT COUNT(*) FROM episodes WHERE namespace_id = $1`, fromRes.ID).Scan(&onFrom); err != nil {
+		t.Fatal(err)
+	}
+	if onFrom != 1 {
+		t.Fatalf("expected rollback to keep episode on source, got count=%d", onFrom)
+	}
+	var mergedInto *int64
+	if err := b.pool.QueryRow(ctx, `SELECT merged_into FROM namespaces WHERE id = $1`, fromRes.ID).Scan(&mergedInto); err != nil {
+		t.Fatal(err)
+	}
+	if mergedInto != nil {
+		t.Fatalf("expected merged_into to remain NULL after rollback, got %d", *mergedInto)
 	}
 }

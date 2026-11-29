@@ -71,7 +71,7 @@ func (b *Brain) findNamespaceByNormalizedKey(ctx context.Context, slug string) (
 	if key == "" {
 		return CreateNamespaceResult{}, false, nil
 	}
-	rows, err := b.pool.Query(ctx, `SELECT id, slug FROM namespaces`)
+	rows, err := b.pool.Query(ctx, `SELECT id, slug FROM namespaces WHERE merged_into IS NULL`)
 	if err != nil {
 		return CreateNamespaceResult{}, false, fmt.Errorf("list namespaces for normalized key: %w", err)
 	}

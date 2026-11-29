@@ -69,14 +69,8 @@ func (b *Brain) AdminMergeNamespace(ctx context.Context, fromSlug, intoSlug stri
 		return MergeNamespaceResult{}, err
 	}
 
-	var fromMergedInto *int64
-	if err := b.pool.QueryRow(ctx,
-		`SELECT merged_into FROM namespaces WHERE id = $1`, fromID,
-	).Scan(&fromMergedInto); err != nil {
-		return MergeNamespaceResult{}, fmt.Errorf("merge: load from namespace: %w", err)
-	}
-	if fromMergedInto != nil {
-		return MergeNamespaceResult{}, fmt.Errorf("brain: namespace %q was already merged", fromSlug)
+	if err := b.validateMergeEndpoints(ctx, b.pool, fromID, fromSlug, intoID, intoSlug); err != nil {
+		return MergeNamespaceResult{}, err
 	}
 
 	result := MergeNamespaceResult{From: fromSlug, Into: intoSlug, DryRun: dryRun}
@@ -110,6 +104,18 @@ func (b *Brain) AdminMergeNamespace(ctx context.Context, fromSlug, intoSlug stri
 		return result, fmt.Errorf("merge: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
+	// Re-verify under row locks so concurrent merges cannot form a cycle or merge an already-merged endpoint.
+	firstID, secondID := fromID, intoID
+	if secondID < firstID {
+		firstID, secondID = secondID, firstID
+	}
+	if _, err := tx.Exec(ctx, `SELECT id FROM namespaces WHERE id = ANY($1) ORDER BY id FOR UPDATE`, []int64{firstID, secondID}); err != nil {
+		return result, fmt.Errorf("merge: lock namespaces: %w", err)
+	}
+	if err := b.validateMergeEndpoints(ctx, tx, fromID, fromSlug, intoID, intoSlug); err != nil {
+		return result, err
+	}
 
 	for _, sp := range specs {
 		ids, err := b.mergeTableRows(ctx, tx, sp.table, sp.idCol, fromID, intoID)
@@ -193,6 +199,33 @@ func (b *Brain) mergeTableRows(ctx context.Context, tx pgx.Tx, table, idCol stri
 		return nil, fmt.Errorf("merge %s: %w", table, err)
 	}
 	return ids, nil
+}
+
+type namespaceQueryRow interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func (b *Brain) validateMergeEndpoints(ctx context.Context, q namespaceQueryRow, fromID int64, fromSlug string, intoID int64, intoSlug string) error {
+	var fromMergedInto *int64
+	if err := q.QueryRow(ctx,
+		`SELECT merged_into FROM namespaces WHERE id = $1`, fromID,
+	).Scan(&fromMergedInto); err != nil {
+		return fmt.Errorf("merge: load from namespace: %w", err)
+	}
+	if fromMergedInto != nil {
+		return fmt.Errorf("brain: namespace %q was already merged", fromSlug)
+	}
+
+	var intoMergedInto *int64
+	if err := q.QueryRow(ctx,
+		`SELECT merged_into FROM namespaces WHERE id = $1`, intoID,
+	).Scan(&intoMergedInto); err != nil {
+		return fmt.Errorf("merge: load into namespace: %w", err)
+	}
+	if intoMergedInto != nil {
+		return fmt.Errorf("brain: target namespace %q was already merged; merge into its canonical target instead", intoSlug)
+	}
+	return nil
 }
 
 // lookupNamespaceRowID returns the namespaces.id for an exact slug (not merged_into redirect).

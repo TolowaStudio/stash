@@ -17,3 +17,7 @@ CREATE TABLE namespace_merge_log (
     moved_context_ids   BIGINT[]        NOT NULL DEFAULT '{}',
     moved_goal_ids      BIGINT[]        NOT NULL DEFAULT '{}'
 );
+
+-- +goose Down
+DROP TABLE IF EXISTS namespace_merge_log;
+ALTER TABLE namespaces DROP COLUMN IF EXISTS merged_into;

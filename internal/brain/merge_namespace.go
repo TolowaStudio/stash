@@ -175,6 +175,15 @@ func (b *Brain) mergeTableRows(ctx context.Context, tx pgx.Tx, table, idCol stri
 			}
 			return []int64{}, nil
 		}
+		tag, err := tx.Exec(ctx, `UPDATE contexts SET namespace_id = $2 WHERE namespace_id = $1`, fromID, intoID)
+		if err != nil {
+			return nil, fmt.Errorf("merge contexts: %w", err)
+		}
+		if tag.RowsAffected() > 0 {
+			// Log the pre-merge source namespace_id for undo (PK becomes intoID after update).
+			return []int64{fromID}, nil
+		}
+		return []int64{}, nil
 	}
 
 	q := fmt.Sprintf(

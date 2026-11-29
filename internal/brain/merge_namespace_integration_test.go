@@ -213,6 +213,122 @@ func TestAdminMergeNamespaceIntegration(t *testing.T) {
 	}
 }
 
+func TestAdminMergeNamespace_AllEntityTypesMoved(t *testing.T) {
+	b, ctx := openEpisodeOnlyTestBrain(t, DefaultConfig())
+	stamp := time.Now().UnixNano()
+	from := fmt.Sprintf("/merge-all-from-%d", stamp)
+	into := fmt.Sprintf("/merge-all-into-%d", stamp)
+
+	fromRes, err := b.CreateNamespace(ctx, from, "from", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intoRes, err := b.CreateNamespace(ctx, into, "into", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = b.pool.Exec(context.Background(), "DELETE FROM namespace_merge_log WHERE from_namespace_id = $1", fromRes.ID)
+		_, _ = b.pool.Exec(context.Background(), "DELETE FROM namespaces WHERE id = ANY($1)", []int64{fromRes.ID, intoRes.ID})
+	})
+
+	vec := pgvector.NewVector([]float32{1, 0, 0})
+	var causeID, effectID int64
+	if err := b.pool.QueryRow(ctx,
+		`INSERT INTO facts (namespace_id, content, embedding, embedding_model, confidence, valid_from) VALUES ($1, 'cause fact', $2, 'test-embedding', 0.9, now()) RETURNING id`,
+		fromRes.ID, vec,
+	).Scan(&causeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.pool.QueryRow(ctx,
+		`INSERT INTO facts (namespace_id, content, embedding, embedding_model, confidence, valid_from) VALUES ($1, 'effect fact', $2, 'test-embedding', 0.9, now()) RETURNING id`,
+		fromRes.ID, vec,
+	).Scan(&effectID); err != nil {
+		t.Fatal(err)
+	}
+	var causalID int64
+	if err := b.pool.QueryRow(ctx,
+		`INSERT INTO causal_links (namespace_id, cause_fact_id, effect_fact_id, confidence, method) VALUES ($1, $2, $3, 0.8, 'test') RETURNING id`,
+		fromRes.ID, causeID, effectID,
+	).Scan(&causalID); err != nil {
+		t.Fatal(err)
+	}
+	var relID int64
+	if err := b.pool.QueryRow(ctx,
+		`INSERT INTO relationships (namespace_id, from_entity, relation_type, to_entity) VALUES ($1, 'a', 'relates', 'b') RETURNING id`,
+		fromRes.ID,
+	).Scan(&relID); err != nil {
+		t.Fatal(err)
+	}
+	var goalID int64
+	if err := b.pool.QueryRow(ctx,
+		`INSERT INTO goals (namespace_id, content, priority) VALUES ($1, 'merge goal', 1) RETURNING id`,
+		fromRes.ID,
+	).Scan(&goalID); err != nil {
+		t.Fatal(err)
+	}
+	var epID int64
+	if err := b.pool.QueryRow(ctx,
+		`INSERT INTO episodes (namespace_id, content, embedding, embedding_model) VALUES ($1, 'ep', $2, 'test-embedding') RETURNING id`,
+		fromRes.ID, vec,
+	).Scan(&epID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetContext(ctx, from, "focus", time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	dry, err := b.AdminMergeNamespace(ctx, from, into, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dry.Counts.Episodes != 1 || dry.Counts.Facts != 2 || dry.Counts.Relationships != 1 ||
+		dry.Counts.CausalLinks != 1 || dry.Counts.Contexts != 1 || dry.Counts.Goals != 1 {
+		t.Fatalf("dry-run counts: %+v", dry.Counts)
+	}
+
+	applied, err := b.AdminMergeNamespace(ctx, from, into, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied.Moved.EpisodeIDs) != 1 || len(applied.Moved.FactIDs) != 2 ||
+		len(applied.Moved.RelationshipIDs) != 1 || len(applied.Moved.CausalLinkIDs) != 1 ||
+		len(applied.Moved.GoalIDs) != 1 || len(applied.Moved.ContextIDs) != 1 {
+		t.Fatalf("moved ids: %+v", applied.Moved)
+	}
+	if applied.Moved.ContextIDs[0] != fromRes.ID {
+		t.Fatalf("context undo id should be source namespace_id %d, got %d", fromRes.ID, applied.Moved.ContextIDs[0])
+	}
+
+	assertOnInto := func(table string, id int64) {
+		t.Helper()
+		var nsID int64
+		if err := b.pool.QueryRow(ctx,
+			fmt.Sprintf(`SELECT namespace_id FROM %s WHERE id = $1`, table), id,
+		).Scan(&nsID); err != nil {
+			t.Fatal(err)
+		}
+		if nsID != intoRes.ID {
+			t.Fatalf("%s id %d on namespace %d, want %d", table, id, nsID, intoRes.ID)
+		}
+	}
+	assertOnInto("episodes", epID)
+	assertOnInto("relationships", relID)
+	assertOnInto("causal_links", causalID)
+	assertOnInto("goals", goalID)
+	var ctxNS int64
+	if err := b.pool.QueryRow(ctx, `SELECT namespace_id FROM contexts WHERE namespace_id = $1`, intoRes.ID).Scan(&ctxNS); err != nil {
+		t.Fatal(err)
+	}
+	var factCount int
+	if err := b.pool.QueryRow(ctx, `SELECT COUNT(*) FROM facts WHERE namespace_id = $1`, intoRes.ID).Scan(&factCount); err != nil {
+		t.Fatal(err)
+	}
+	if factCount != 2 {
+		t.Fatalf("facts on target=%d want 2", factCount)
+	}
+}
+
 func TestAdminMergeNamespace_ContextsConflictAborts(t *testing.T) {
 	b, ctx := openEpisodeOnlyTestBrain(t, DefaultConfig())
 	stamp := time.Now().UnixNano()

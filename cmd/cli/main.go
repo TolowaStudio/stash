@@ -185,6 +185,7 @@ func main() {
 				Name:  "admin",
 				Usage: "Administrative maintenance",
 				Commands: []*cli.Command{
+					adminPurgeHealthProbesCommand(),
 					adminExpireFactsCommand(),
 					adminMergeNamespaceCommand(),
 				},
